@@ -1,0 +1,20 @@
+[package]
+name = "treeband"
+version = "0.1.0"
+edition = "2021"
+description = "Tree-sitter AST guard for Claude Code's Write/Edit/MultiEdit hooks — clawband's sibling for file content, not shell commands."
+license = "Apache-2.0"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tree-sitter = "0.24"
+tree-sitter-rust = "0.23"
+tree-sitter-python = "0.23"
+tree-sitter-javascript = "0.23"
+tree-sitter-typescript = "0.23"
+streaming-iterator = "0.1"
+
+[profile.release]
+opt-level = 3
+lto = true
