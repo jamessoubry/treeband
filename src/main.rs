@@ -136,8 +136,7 @@ fn write_receipt(path: &str, content: &str, decision: &str) {
     };
     let timestamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
+        .map_or(0, |d| d.as_secs());
     let receipt = json!({
         "path": canonical_path,
         "hash": fnv1a_hex(content.as_bytes()),
