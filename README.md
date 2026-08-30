@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logo.png" alt="treeband" width="420">
+</p>
+
 # treeband
 
 A tree-sitter AST guard for Claude Code's `Write`/`Edit`/`MultiEdit` hooks — [clawband](https://github.com/jamessoubry/clawband)'s sibling for *what gets written into files*, not *what commands get run*.
