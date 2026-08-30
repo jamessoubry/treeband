@@ -28,6 +28,8 @@ Unsupported languages **fail open** — treeband augments clawband's existing te
 
 ~14ms per invocation (release build, warm), measured on a Rock 5C (ARM64 SBC) — faster than existing Node.js-based Claude Code hooks in this space (~34–38ms median, per [karanb192/claude-code-hooks](https://github.com/karanb192/claude-code-hooks)'s own published benchmarks). Fast enough to sit on every single edit without being noticeable.
 
+See [docs/prior-art.md](docs/prior-art.md) for the actual competitive check — ast-grep, code-graph-mcp, budget-aware-mcp, LiuHe, grit, karanb192/claude-code-hooks — and why treeband exists anyway.
+
 ## Status
 
 Early — v0.1 ships one real rule (`dynamic-eval`: flags `eval()`/`Function()` in JS/TS, `eval()`/`exec()` in Python) across 4 languages (Rust, Python, JavaScript, TypeScript) as a proof of the mechanism, not a complete rule set yet.
