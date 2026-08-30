@@ -14,7 +14,7 @@ struct HookInput {
 #[derive(Deserialize)]
 struct ToolInput {
     file_path: Option<String>,
-    content: Option<String>,   // Write
+    content: Option<String>,    // Write
     new_string: Option<String>, // Edit
 }
 
@@ -66,10 +66,12 @@ fn main() {
 
     let findings = scan(&content, language);
     if findings.is_empty() {
+        write_receipt(&path, &content, "allow");
         emit_allow();
         return;
     }
 
+    write_receipt(&path, &content, "ask");
     let reasons: Vec<String> = findings
         .iter()
         .map(|f| format!("[{}] {}", f.rule, f.reason))
@@ -78,6 +80,59 @@ fn main() {
         "treeband: structural check flagged this write:\n{}",
         reasons.join("\n")
     ));
+}
+
+/// Fast, non-cryptographic content fingerprint (FNV-1a, 64-bit) — good enough
+/// to detect "has this file changed since we scanned it", not a security
+/// boundary on its own. Kept dependency-free to match clawband/treeband's
+/// minimal-deps philosophy; the identical function is duplicated in clawband
+/// so both sides compute the same fingerprint for the same bytes.
+fn fnv1a_hex(data: &[u8]) -> String {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for &b in data {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("{:016x}", hash)
+}
+
+/// Records a scan decision so clawband's chained-script check can skip its
+/// own "contents not scanned" ask when it later encounters this exact,
+/// unmodified file being executed — see clawband issue tracking the shared
+/// receipt format. Best-effort: any I/O failure here must never affect the
+/// permission decision already computed above.
+fn write_receipt(path: &str, content: &str, decision: &str) {
+    let Ok(home) = std::env::var("HOME") else {
+        return;
+    };
+    let dir = format!("{home}/.clawband");
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    // Canonicalize so clawband can compare against its own resolved path
+    // without needing to guess treeband's cwd at scan time.
+    let canonical_path = std::fs::canonicalize(path)
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| path.to_string());
+    let timestamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let receipt = json!({
+        "path": canonical_path,
+        "hash": fnv1a_hex(content.as_bytes()),
+        "decision": decision,
+        "timestamp": timestamp
+    });
+    let receipt_path = format!("{dir}/treeband-receipts.jsonl");
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&receipt_path)
+    {
+        use std::io::Write as _;
+        let _ = writeln!(f, "{receipt}");
+    }
 }
 
 enum Lang {
