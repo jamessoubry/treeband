@@ -14,7 +14,7 @@ struct HookInput {
 #[derive(Deserialize)]
 struct ToolInput {
     file_path: Option<String>,
-    content: Option<String>,   // Write
+    content: Option<String>,    // Write
     new_string: Option<String>, // Edit
 }
 
@@ -66,10 +66,12 @@ fn main() {
 
     let findings = scan(&content, language);
     if findings.is_empty() {
+        write_receipt(&path, &content, "allow");
         emit_allow();
         return;
     }
 
+    write_receipt(&path, &content, "ask");
     let reasons: Vec<String> = findings
         .iter()
         .map(|f| format!("[{}] {}", f.rule, f.reason))
@@ -78,6 +80,78 @@ fn main() {
         "treeband: structural check flagged this write:\n{}",
         reasons.join("\n")
     ));
+}
+
+/// Fast, non-cryptographic content fingerprint (FNV-1a, 64-bit) — good enough
+/// to detect "has this file changed since we scanned it", not a security
+/// boundary on its own. Kept dependency-free to match clawband/treeband's
+/// minimal-deps philosophy; the identical function is duplicated in clawband
+/// so both sides compute the same fingerprint for the same bytes.
+fn fnv1a_hex(data: &[u8]) -> String {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for &b in data {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("{:016x}", hash)
+}
+
+/// Resolves `path` to an absolute, symlink-free string by canonicalizing its
+/// parent directory and rejoining the file name — unlike
+/// `fs::canonicalize(path)`, this works even when `path` itself doesn't
+/// exist yet (the normal case for a `Write` creating a new file).
+fn canonicalize_target(path: &str) -> Option<String> {
+    let p = std::path::Path::new(path);
+    let file_name = p.file_name()?;
+    let parent = match p.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
+        _ => std::env::current_dir().ok()?,
+    };
+    let canonical_parent = std::fs::canonicalize(parent).ok()?;
+    Some(canonical_parent.join(file_name).to_string_lossy().into_owned())
+}
+
+/// Records a scan decision so clawband's chained-script check can skip its
+/// own "contents not scanned" ask when it later encounters this exact,
+/// unmodified file being executed — see clawband issue tracking the shared
+/// receipt format. Best-effort: any I/O failure here must never affect the
+/// permission decision already computed above.
+fn write_receipt(path: &str, content: &str, decision: &str) {
+    let Ok(home) = std::env::var("HOME") else {
+        return;
+    };
+    let dir = format!("{home}/.clawband");
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    // Canonicalize so clawband can compare against its own resolved path
+    // without needing to guess treeband's cwd at scan time. The target file
+    // itself usually doesn't exist yet at PreToolUse time (Write creates it
+    // after we've already decided) — fs::canonicalize requires the full path
+    // to exist, so canonicalize the parent dir instead and rejoin the file
+    // name. That still resolves any symlinked/relative parent, which is what
+    // clawband compares against once the file exists on disk.
+    let Some(canonical_path) = canonicalize_target(path) else {
+        return;
+    };
+    let timestamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let receipt = json!({
+        "path": canonical_path,
+        "hash": fnv1a_hex(content.as_bytes()),
+        "decision": decision,
+        "timestamp": timestamp
+    });
+    let receipt_path = format!("{dir}/treeband-receipts.jsonl");
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&receipt_path)
+    {
+        use std::io::Write as _;
+        let _ = writeln!(f, "{receipt}");
+    }
 }
 
 enum Lang {
