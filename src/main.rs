@@ -96,6 +96,21 @@ fn fnv1a_hex(data: &[u8]) -> String {
     format!("{:016x}", hash)
 }
 
+/// Resolves `path` to an absolute, symlink-free string by canonicalizing its
+/// parent directory and rejoining the file name — unlike
+/// `fs::canonicalize(path)`, this works even when `path` itself doesn't
+/// exist yet (the normal case for a `Write` creating a new file).
+fn canonicalize_target(path: &str) -> Option<String> {
+    let p = std::path::Path::new(path);
+    let file_name = p.file_name()?;
+    let parent = match p.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
+        _ => std::env::current_dir().ok()?,
+    };
+    let canonical_parent = std::fs::canonicalize(parent).ok()?;
+    Some(canonical_parent.join(file_name).to_string_lossy().into_owned())
+}
+
 /// Records a scan decision so clawband's chained-script check can skip its
 /// own "contents not scanned" ask when it later encounters this exact,
 /// unmodified file being executed — see clawband issue tracking the shared
@@ -110,10 +125,15 @@ fn write_receipt(path: &str, content: &str, decision: &str) {
         return;
     }
     // Canonicalize so clawband can compare against its own resolved path
-    // without needing to guess treeband's cwd at scan time.
-    let canonical_path = std::fs::canonicalize(path)
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_else(|_| path.to_string());
+    // without needing to guess treeband's cwd at scan time. The target file
+    // itself usually doesn't exist yet at PreToolUse time (Write creates it
+    // after we've already decided) — fs::canonicalize requires the full path
+    // to exist, so canonicalize the parent dir instead and rejoin the file
+    // name. That still resolves any symlinked/relative parent, which is what
+    // clawband compares against once the file exists on disk.
+    let Some(canonical_path) = canonicalize_target(path) else {
+        return;
+    };
     let timestamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())

@@ -140,6 +140,37 @@ fn writes_ask_receipt_for_flagged_file() {
 }
 
 #[test]
+fn writes_matching_receipt_for_brand_new_file() {
+    // Regression: Write creates the target file *after* PreToolUse runs, so
+    // the file does not exist on disk yet at scan time. The receipt's path
+    // must still match what a caller (clawband) canonicalizes once the file
+    // has actually been created — it must not fall back to a raw/relative
+    // path just because `fs::canonicalize(path)` fails on a nonexistent file.
+    let home = tempfile::tempdir().unwrap();
+    let target = home.path().join("brand_new.py");
+    assert!(!target.exists());
+    let input = format!(
+        r#"{{"tool_name":"Write","tool_input":{{"file_path":"{}","content":"print('hi')"}}}}"#,
+        target.display()
+    );
+    let out = run_with_home(&input, home.path().to_str().unwrap());
+    assert_eq!(decision(&out), "allow");
+
+    // Now simulate the Write tool actually creating the file.
+    std::fs::write(&target, "print('hi')").unwrap();
+    let canonical_after_write = std::fs::canonicalize(&target).unwrap();
+
+    let receipts = std::fs::read_to_string(home.path().join(".clawband/treeband-receipts.jsonl"))
+        .expect("receipt file should exist");
+    let last: serde_json::Value =
+        serde_json::from_str(receipts.trim().lines().last().unwrap()).unwrap();
+    assert_eq!(
+        last["path"],
+        canonical_after_write.to_string_lossy().to_string()
+    );
+}
+
+#[test]
 fn no_receipt_written_for_unsupported_language() {
     let home = tempfile::tempdir().unwrap();
     let input = r#"{"tool_name":"Write","tool_input":{"file_path":"a.go","content":"eval(x)"}}"#;
